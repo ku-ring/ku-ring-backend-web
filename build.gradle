@@ -1,6 +1,6 @@
 plugins {
-    id 'org.springframework.boot' version '3.2.3'
-    id 'io.spring.dependency-management' version '1.1.5'
+    id 'org.springframework.boot' version '3.5.16'
+    id 'io.spring.dependency-management' version '1.1.7'
     id 'java'
     id 'org.asciidoctor.jvm.convert' version "3.3.2"
     id 'org.sonarqube' version '4.4.1.3373' // sonarqube gradle plugin 의존성
@@ -19,6 +19,12 @@ java {
 
 configurations {
     asciidoctorExtensions
+    implementation {
+        // Spring AI and MockServer bring the javax Swagger jars alongside springdoc's Jakarta equivalents.
+        exclude group: 'io.swagger.core.v3', module: 'swagger-annotations'
+        exclude group: 'io.swagger.core.v3', module: 'swagger-models'
+        exclude group: 'io.swagger.core.v3', module: 'swagger-core'
+    }
     compileOnly {
         extendsFrom annotationProcessor
     }
@@ -26,8 +32,6 @@ configurations {
 
 repositories {
     mavenCentral()
-    maven { url 'https://repo.spring.io/milestone' }
-    maven { url 'https://repo.spring.io/snapshot' }
 }
 
 sonarqube {
@@ -39,7 +43,7 @@ sonarqube {
 }
 
 ext {
-    set('springAiVersion', "1.0.0-M1")
+    set('springAiVersion', "1.0.0")
 }
 
 dependencies {
@@ -55,8 +59,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-mail'
 
     // AI
-    implementation "org.springframework.ai:spring-ai-openai-spring-boot-starter:${springAiVersion}"
-    implementation "org.springframework.ai:spring-ai-chroma-store-spring-boot-starter:${springAiVersion}"
+    implementation "org.springframework.ai:spring-ai-starter-model-openai:${springAiVersion}"
+    implementation "org.springframework.ai:spring-ai-chroma-store:${springAiVersion}"
 
     // DB
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
@@ -65,7 +69,7 @@ dependencies {
     implementation 'com.github.gavlyukovskiy:p6spy-spring-boot-starter:1.9.0'
 
     // QueryDsl
-    implementation 'com.querydsl:querydsl-jpa:5.0.0:jakarta'
+    implementation "com.querydsl:querydsl-jpa:${dependencyManagement.importedProperties['querydsl.version']}:jakarta"
     annotationProcessor "com.querydsl:querydsl-apt:${dependencyManagement.importedProperties['querydsl.version']}:jakarta"
     annotationProcessor "jakarta.annotation:jakarta.annotation-api"
     annotationProcessor "jakarta.persistence:jakarta.persistence-api"
@@ -114,7 +118,7 @@ dependencies {
     testImplementation 'org.springframework.restdocs:spring-restdocs-mockmvc'
 
     // Swagger
-    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.3.0'
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:2.10.1'
 
     // Test
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -136,18 +140,6 @@ dependencies {
 dependencyManagement {
     imports {
         mavenBom "org.springframework.ai:spring-ai-bom:${springAiVersion}"
-    }
-}
-
-// Swagger force conflict resolution
-configurations.all {
-    resolutionStrategy {
-        eachDependency { details ->
-            if (details.requested.group == 'io.swagger.core.v3') {
-                details.useVersion("2.2.19")
-                details.because('Swagger ui incoptable dependency io.swagger.core.v3:swagger-annotations')
-            }
-        }
     }
 }
 
