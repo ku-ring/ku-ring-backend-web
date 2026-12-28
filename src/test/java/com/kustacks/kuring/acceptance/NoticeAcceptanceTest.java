@@ -194,13 +194,14 @@ class NoticeAcceptanceTest extends IntegrationTestSupport {
         noticeCommandPort.saveAllCategoryNotices(notices);
 
         // 지난 집계 시점의 누적 조회수 (기준값)
+        LocalDateTime lastSnapshotAt = LocalDateTime.now(clock).minusWeeks(1);
         noticeRankingCommandPort.replaceViewSnapshots(List.of(
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_1", 1000),
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_2", 900),
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_3", 800),
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_4", 700),
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_5", 600),
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_6", 500)
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_1", 1000, lastSnapshotAt),
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_2", 900, lastSnapshotAt),
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_3", 800, lastSnapshotAt),
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_4", 700, lastSnapshotAt),
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_5", 600, lastSnapshotAt),
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "weekly_6", 500, lastSnapshotAt)
         ));
 
         // 이번 주보다 증가분이 큰 지난주 순위. 최신 주의 순위만 조회되는지 확인한다

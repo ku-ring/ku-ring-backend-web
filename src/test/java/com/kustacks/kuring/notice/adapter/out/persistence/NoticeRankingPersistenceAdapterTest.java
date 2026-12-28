@@ -20,6 +20,8 @@ import static org.assertj.core.groups.Tuple.tuple;
 @DisplayName("리포지토리 : NoticeRanking")
 class NoticeRankingPersistenceAdapterTest extends IntegrationTestSupport {
 
+    private static final LocalDateTime RECORDED_AT = LocalDateTime.of(2026, 10, 25, 23, 0);
+
     @Autowired
     private NoticeRankingQueryPort noticeRankingQueryPort;
 
@@ -84,22 +86,22 @@ class NoticeRankingPersistenceAdapterTest extends IntegrationTestSupport {
         // given
         assertThat(noticeRankingQueryPort.existsViewSnapshots()).isFalse();
         noticeRankingCommandPort.replaceViewSnapshots(List.of(
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 100)
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 100, RECORDED_AT)
         ));
         assertThat(noticeRankingQueryPort.existsViewSnapshots()).isTrue();
 
         // when
         noticeRankingCommandPort.replaceViewSnapshots(List.of(
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 150),
-                new NoticeViewSnapshot(CategoryName.LIBRARY, "2", 30)
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 150, RECORDED_AT),
+                new NoticeViewSnapshot(CategoryName.LIBRARY, "2", 30, RECORDED_AT)
         ));
 
         // then
         assertThat(noticeRankingQueryPort.findAllViewSnapshots())
-                .extracting("categoryName", "articleId", "viewCount")
+                .extracting("categoryName", "articleId", "viewCount", "recordedAt")
                 .containsExactlyInAnyOrder(
-                        tuple(CategoryName.BACHELOR, "1", 150),
-                        tuple(CategoryName.LIBRARY, "2", 30)
+                        tuple(CategoryName.BACHELOR, "1", 150, RECORDED_AT),
+                        tuple(CategoryName.LIBRARY, "2", 30, RECORDED_AT)
                 );
     }
 

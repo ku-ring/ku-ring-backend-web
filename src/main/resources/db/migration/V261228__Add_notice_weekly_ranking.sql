@@ -1,12 +1,15 @@
 ALTER TABLE notice
     ADD COLUMN view_count INT NOT NULL DEFAULT 0;
 
+CREATE INDEX idx_notice_category_name_article_id ON notice (category_name, article_id);
+
 CREATE TABLE notice_view_snapshot
 (
     id            BIGINT AUTO_INCREMENT PRIMARY KEY,
     category_name VARCHAR(32) NOT NULL,
     article_id    VARCHAR(32) NOT NULL,
-    view_count    INT         NOT NULL
+    view_count    INT         NOT NULL,
+    recorded_at   DATETIME    NOT NULL
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci;

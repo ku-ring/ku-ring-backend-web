@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.List;
 import java.util.Map;
@@ -82,7 +83,7 @@ class NoticeJdbcRepository {
 
     @Transactional
     public void saveAllViewSnapshots(List<NoticeViewSnapshot> snapshots) {
-        jdbcTemplate.batchUpdate("INSERT INTO notice_view_snapshot (category_name, article_id, view_count) VALUES (?, ?, ?)",
+        jdbcTemplate.batchUpdate("INSERT INTO notice_view_snapshot (category_name, article_id, view_count, recorded_at) VALUES (?, ?, ?, ?)",
                 new BatchPreparedStatementSetter() {
                     @Override
                     public void setValues(PreparedStatement ps, int i) throws SQLException {
@@ -90,6 +91,7 @@ class NoticeJdbcRepository {
                         ps.setString(1, snapshot.getCategoryName().name());
                         ps.setString(2, snapshot.getArticleId());
                         ps.setInt(3, snapshot.getViewCount());
+                        ps.setTimestamp(4, Timestamp.valueOf(snapshot.getRecordedAt()));
                     }
 
                     @Override

@@ -49,15 +49,16 @@ public class NoticeWeeklyRankingService implements NoticeWeeklyRankingUseCase {
         }
 
         List<NoticeViewCountDto> currentViewCounts = noticeQueryPort.findAllViewCountsExceptDepartment();
-        Map<NoticeKey, Integer> previousViewCounts = noticeRankingQueryPort.findAllViewSnapshots()
-                .stream()
+        List<NoticeViewSnapshot> snapshots = noticeRankingQueryPort.findAllViewSnapshots();
+        Map<NoticeKey, Integer> previousViewCounts = snapshots.stream()
                 .collect(Collectors.toMap(
                         snapshot -> new NoticeKey(snapshot.getCategoryName(), snapshot.getArticleId()),
                         NoticeViewSnapshot::getViewCount,
                         Math::max
                 ));
+        LocalDate newNoticeSince = resolveNewNoticeSince(snapshots, weekStartDate);
 
-        List<NoticeWeeklyRanking> rankings = rank(weekStartDate, currentViewCounts, previousViewCounts);
+        List<NoticeWeeklyRanking> rankings = rank(weekStartDate, newNoticeSince, currentViewCounts, previousViewCounts);
         noticeRankingCommandPort.saveWeeklyRankings(weekStartDate, rankings);
 
         replaceViewSnapshots(currentViewCounts);
@@ -73,24 +74,39 @@ public class NoticeWeeklyRankingService implements NoticeWeeklyRankingUseCase {
     }
 
     private void replaceViewSnapshots(List<NoticeViewCountDto> currentViewCounts) {
+        LocalDateTime recordedAt = LocalDateTime.now(clock);
+
         // 조회수가 아직 수집되지 않은(0) 공지는 기준값으로 남기지 않는다.
         noticeRankingCommandPort.replaceViewSnapshots(
                 currentViewCounts.stream()
                         .filter(notice -> notice.getViewCount() > 0)
-                        .map(notice -> new NoticeViewSnapshot(notice.getCategoryName(), notice.getArticleId(), notice.getViewCount()))
+                        .map(notice -> new NoticeViewSnapshot(notice.getCategoryName(), notice.getArticleId(), notice.getViewCount(), recordedAt))
                         .toList()
         );
     }
 
+    /*
+    기준값이 없는 공지를 새 공지로 볼 게시일의 시작을 정한다.
+    기준값은 일요일 오후 10시 수집 뒤에 기록되므로, 그 이후(도서관은 마지막 수집인 오후 7시 50분 이후) 게시되어
+    월요일에 처음 수집된 공지는 지난주 날짜로 게시됐어도 기준값이 없다. 이런 공지가 빠지지 않도록
+    이번 주 시작일과 기준값 기록일 중 이른 날짜부터 게시된 공지를 새 공지로 본다.
+    */
+    private LocalDate resolveNewNoticeSince(List<NoticeViewSnapshot> snapshots, LocalDate weekStartDate) {
+        return snapshots.stream()
+                .map(snapshot -> snapshot.getRecordedAt().toLocalDate())
+                .max(Comparator.naturalOrder())
+                .filter(recordedDate -> recordedDate.isBefore(weekStartDate))
+                .orElse(weekStartDate);
+    }
+
     private List<NoticeWeeklyRanking> rank(
             LocalDate weekStartDate,
+            LocalDate newNoticeSince,
             List<NoticeViewCountDto> currentViewCounts,
             Map<NoticeKey, Integer> previousViewCounts
     ) {
-        LocalDateTime weekStartAt = weekStartDate.atStartOfDay();
-
         List<WeeklyViewCount> topNotices = currentViewCounts.stream()
-                .map(notice -> new WeeklyViewCount(notice, calculateWeeklyViewCount(notice, previousViewCounts, weekStartAt)))
+                .map(notice -> new WeeklyViewCount(notice, calculateWeeklyViewCount(notice, previousViewCounts, newNoticeSince)))
                 .filter(weeklyViewCount -> weeklyViewCount.viewCount() > 0)
                 .sorted(Comparator.comparingInt(WeeklyViewCount::viewCount).reversed()
                         .thenComparing(weeklyViewCount -> weeklyViewCount.notice().getPostedDate(), Comparator.reverseOrder()))
@@ -105,15 +121,16 @@ public class NoticeWeeklyRankingService implements NoticeWeeklyRankingUseCase {
     private int calculateWeeklyViewCount(
             NoticeViewCountDto notice,
             Map<NoticeKey, Integer> previousViewCounts,
-            LocalDateTime weekStartAt
+            LocalDate newNoticeSince
     ) {
         Integer previousViewCount = previousViewCounts.get(new NoticeKey(notice.getCategoryName(), notice.getArticleId()));
         if (previousViewCount != null) {
             return Math.max(notice.getViewCount() - previousViewCount, 0);
         }
 
-        // 지난 스냅샷에 없는 공지는 이번 주에 게시된 경우에만 누적 조회수 전체를 이번 주 조회수로 본다.
-        if (!notice.getPostedDate().isBefore(weekStartAt)) {
+        // 지난 스냅샷에 없는 공지는 새 공지로 볼 날짜 이후에 게시된 경우에만 누적 조회수 전체를 이번 주 조회수로 본다.
+        // 그보다 전에 게시됐는데 기준값이 없으면 이번 주 증가분을 알 수 없어 제외한다
+        if (!notice.getPostedDate().toLocalDate().isBefore(newNoticeSince)) {
             return notice.getViewCount();
         }
 

@@ -41,6 +41,9 @@ class NoticeWeeklyRankingServiceTest {
             ZoneId.of("Asia/Seoul")
     );
     private static final LocalDate WEEK_START_DATE = LocalDate.of(2026, 10, 19);
+    // 지난 집계(2026-10-18 일요일 23:00)에서 기준값을 기록한 시각
+    private static final LocalDateTime LAST_SNAPSHOT_AT = LocalDateTime.of(2026, 10, 18, 23, 0);
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 10, 25, 23, 0);
 
     @Mock
     private NoticeQueryPort noticeQueryPort;
@@ -85,12 +88,12 @@ class NoticeWeeklyRankingServiceTest {
                 viewCount(9L, "9", CategoryName.BACHELOR, 0, LocalDateTime.of(2026, 10, 2, 9, 0)) // 아직 조회수가 수집되지 않은 공지
         ));
         when(noticeRankingQueryPort.findAllViewSnapshots()).thenReturn(List.of(
-                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 21000),
-                new NoticeViewSnapshot(CategoryName.STUDENT, "1", 21900), // 다른 카테고리의 같은 articleId는 영향을 주지 않는다
-                new NoticeViewSnapshot(CategoryName.LIBRARY, "4", 100),
-                new NoticeViewSnapshot(CategoryName.NORMAL, "5", 80), // 조회수가 줄어든 경우는 0으로 본다
-                new NoticeViewSnapshot(CategoryName.NATIONAL, "7", 200),
-                new NoticeViewSnapshot(CategoryName.INDUSTRY_UNIVERSITY, "8", 100)
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 21000, LAST_SNAPSHOT_AT),
+                new NoticeViewSnapshot(CategoryName.STUDENT, "1", 21900, LAST_SNAPSHOT_AT), // 다른 카테고리의 같은 articleId는 영향을 주지 않는다
+                new NoticeViewSnapshot(CategoryName.LIBRARY, "4", 100, LAST_SNAPSHOT_AT),
+                new NoticeViewSnapshot(CategoryName.NORMAL, "5", 80, LAST_SNAPSHOT_AT), // 조회수가 줄어든 경우는 0으로 본다
+                new NoticeViewSnapshot(CategoryName.NATIONAL, "7", 200, LAST_SNAPSHOT_AT),
+                new NoticeViewSnapshot(CategoryName.INDUSTRY_UNIVERSITY, "8", 100, LAST_SNAPSHOT_AT)
         ));
 
         // when
@@ -101,7 +104,7 @@ class NoticeWeeklyRankingServiceTest {
         verify(noticeRankingCommandPort).replaceViewSnapshots(snapshotsCaptor.capture());
 
         assertAll(
-                // 3번은 스냅샷이 없고 이번 주 이전에 게시되어 제외, 5번은 조회수가 늘지 않아 제외, 8번은 6위
+                // 3번은 스냅샷이 없고 기준값 기록일 이전에 게시되어 제외, 5번은 조회수가 늘지 않아 제외, 8번은 6위
                 () -> assertThat(rankingsCaptor.getValue())
                         .extracting("ranking", "articleId", "categoryName", "viewCount", "weekStartDate")
                         .containsExactly(
@@ -123,8 +126,39 @@ class NoticeWeeklyRankingServiceTest {
                                 tuple(CategoryName.EMPLOYMENT, "6", 300),
                                 tuple(CategoryName.NATIONAL, "7", 400),
                                 tuple(CategoryName.INDUSTRY_UNIVERSITY, "8", 250)
-                        )
+                        ),
+                // 다음 집계에서 새 공지를 판단할 수 있도록 집계 시각을 기준값 기록 시각으로 남긴다
+                () -> assertThat(snapshotsCaptor.getValue())
+                        .extracting("recordedAt")
+                        .containsOnly(NOW)
         );
+    }
+
+    @DisplayName("지난 기준값 기록 뒤(일요일 오후 10시 수집 이후)에 올라와 월요일에 처음 수집된 공지도 새 공지로 집계한다")
+    @Test
+    void rankNoticePostedAfterLastSnapshot() {
+        // given
+        when(noticeQueryPort.findAllViewCountsExceptDepartment()).thenReturn(List.of(
+                viewCount(1L, "1", CategoryName.BACHELOR, 150, LocalDateTime.of(2026, 10, 12, 9, 0)),
+                // 지난 일요일(10-18) 밤에 게시되어 기준값이 없는 공지
+                viewCount(2L, "2", CategoryName.BACHELOR, 300, LocalDateTime.of(2026, 10, 18, 7, 0)),
+                // 도서관 마지막 수집(일요일 19:50) 이후 게시되어 기준값이 없는 공지
+                viewCount(3L, "3", CategoryName.LIBRARY, 200, LocalDateTime.of(2026, 10, 18, 21, 30)),
+                // 기준값 기록일보다 전에 게시됐는데 기준값이 없는 공지는 증가분을 알 수 없어 제외
+                viewCount(4L, "4", CategoryName.STUDENT, 999, LocalDateTime.of(2026, 10, 17, 21, 0))
+        ));
+        when(noticeRankingQueryPort.findAllViewSnapshots()).thenReturn(List.of(
+                new NoticeViewSnapshot(CategoryName.BACHELOR, "1", 100, LAST_SNAPSHOT_AT)
+        ));
+
+        // when
+        noticeWeeklyRankingService.rankWeeklyTopNotices();
+
+        // then
+        verify(noticeRankingCommandPort).saveWeeklyRankings(eq(WEEK_START_DATE), rankingsCaptor.capture());
+        assertThat(rankingsCaptor.getValue())
+                .extracting("articleId", "viewCount")
+                .containsExactly(tuple("2", 300), tuple("3", 200), tuple("1", 50));
     }
 
     @DisplayName("이번 주 순위가 이미 집계되어 있으면 다시 집계하지 않고 순위와 기준값을 그대로 둔다")
