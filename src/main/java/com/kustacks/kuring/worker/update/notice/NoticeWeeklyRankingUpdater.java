@@ -21,6 +21,7 @@ public class NoticeWeeklyRankingUpdater {
     /*
     주간 조회수는 홈페이지 공지 업데이트가 켜져 있을 때만 집계한다.
     오후 10시 전체 공지 업데이트로 모든 공지의 조회수가 갱신된 뒤 집계하도록 일요일 오후 11시에 수행한다.
+    집계가 정상적으로 끝나면 이어서 리포트 메일을 보내고, 집계에 실패하면 메일을 보내지 않는다.
     */
     @Scheduled(cron = "0 0 23 * * SUN", zone = "Asia/Seoul")
     public void update() {
@@ -31,7 +32,10 @@ public class NoticeWeeklyRankingUpdater {
                 log.info("******** 주간 인기 공지 집계 완료 ********");
             } catch (Exception e) {
                 log.error("주간 인기 공지 집계 중 오류가 발생했습니다.", e);
+                return;
             }
+
+            sendWeeklyRankingReport();
         }
     }
 
@@ -49,17 +53,11 @@ public class NoticeWeeklyRankingUpdater {
         }
     }
 
-    /*
-    일요일 오후 11시 집계가 끝난 뒤, 이번 주 인기 공지 순위를 엑셀로 첨부해 지정된 수신자에게 메일로 보낸다.
-    */
-    @Scheduled(cron = "0 30 23 * * SUN", zone = "Asia/Seoul")
-    public void sendWeeklyRankingReport() {
-        if (featureFlags.isEnabled(KuringFeatures.UPDATE_KUIS_HOMEPAGE_NOTICE.getFeature())) {
-            try {
-                noticeWeeklyRankingReportUseCase.sendWeeklyRankingReport();
-            } catch (Exception e) {
-                log.error("주간 인기 공지 리포트 메일 발송 중 오류가 발생했습니다.", e);
-            }
+    private void sendWeeklyRankingReport() {
+        try {
+            noticeWeeklyRankingReportUseCase.sendWeeklyRankingReport();
+        } catch (Exception e) {
+            log.error("주간 인기 공지 리포트 메일 발송 중 오류가 발생했습니다.", e);
         }
     }
 }
