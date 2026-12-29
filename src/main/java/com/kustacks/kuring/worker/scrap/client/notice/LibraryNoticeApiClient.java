@@ -10,21 +10,29 @@ import com.kustacks.kuring.worker.update.notice.dto.response.CommonNoticeFormatD
 import com.kustacks.kuring.worker.update.notice.dto.response.LibraryNoticeDto;
 import com.kustacks.kuring.worker.update.notice.dto.response.LibraryNoticeResponseDto;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @Component
 public class LibraryNoticeApiClient implements NoticeApiClient<CommonNoticeFormatDto, CategoryName> {
 
-    private static final int MAX_REQUEST_COUNT = 2;
+    private static final int PAGE_SIZE = 1000;
     private static final int LIBRARY_REQUEST_TIMEOUT = 30000; // 30초
+
+    private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36";
 
     private final DtoConverter dtoConverter;
     private final RestTemplate restTemplate;
@@ -61,25 +69,52 @@ public class LibraryNoticeApiClient implements NoticeApiClient<CommonNoticeForma
     }
 
     private List<LibraryNoticeDto> scrapLibraryNoticeDtos() {
-        int offset = 0;
-        int max = 20;
+        HttpEntity<Void> request = new HttpEntity<>(createLibraryNoticeRequestHeader());
+        List<LibraryNoticeDto> notices = new ArrayList<>();
+        Set<String> articleIds = new HashSet<>();
+        int totalCount = 0;
 
-        List<LibraryNoticeDto> libraryNoticeDtoList = new LinkedList<>();
-        for (int requestIndex = 0; requestIndex < MAX_REQUEST_COUNT; requestIndex++) {
-            String completeLibraryUrl = buildUrl(libraryNoticeProperties.requestUrl(), offset, max);
-            LibraryNoticeResponseDto libraryNoticeResponseDto = restTemplate
-                    .getForEntity(completeLibraryUrl, LibraryNoticeResponseDto.class)
+        do {
+            int offset = notices.size();
+            String url = buildUrl(libraryNoticeProperties.requestUrl(), offset, PAGE_SIZE);
+            LibraryNoticeResponseDto response = restTemplate
+                    .exchange(url, HttpMethod.GET, request, LibraryNoticeResponseDto.class)
                     .getBody();
 
-            validateResponse(requestIndex, libraryNoticeResponseDto);
+            validateResponse(offset, response);
+            if (offset == 0) {
+                totalCount = response.getTotalCount();
+            }
 
-            offset = max;
-            max = libraryNoticeResponseDto.getTotalCount() - max;
+            validatePage(response, totalCount, offset, articleIds);
+            notices.addAll(response.getList());
+        } while (notices.size() < totalCount);
 
-            libraryNoticeDtoList.addAll(libraryNoticeResponseDto.getData().getList());
+        return notices;
+    }
+
+    // 일부만 수집된 목록으로 동기화하면 누락된 기존 공지가 삭제될 수 있다.
+    private void validatePage(LibraryNoticeResponseDto response, int totalCount, int offset, Set<String> articleIds) {
+        List<LibraryNoticeDto> page = response.getList();
+        if (response.getTotalCount() != totalCount || page.isEmpty() || page.size() > totalCount - offset) {
+            log.error("도서관 공지 수집 건수가 일치하지 않습니다. offset={}, totalCount={}, pageSize={}",
+                    offset, totalCount, page.size());
+            throw new InternalLogicException(ErrorCode.LIB_BAD_RESPONSE);
         }
+        for (LibraryNoticeDto notice : page) {
+            if (notice == null || notice.getId() == null || notice.getId().isBlank() || !articleIds.add(notice.getId())) {
+                log.error("도서관 공지 ID가 누락되거나 중복되었습니다. offset={}", offset);
+                throw new InternalLogicException(ErrorCode.LIB_BAD_RESPONSE);
+            }
+        }
+    }
 
-        return libraryNoticeDtoList;
+    private HttpHeaders createLibraryNoticeRequestHeader() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.ACCEPT, "application/json, text/plain, */*");
+        headers.set(HttpHeaders.REFERER, "https://library.konkuk.ac.kr/");
+        headers.set(HttpHeaders.USER_AGENT, USER_AGENT);
+        return headers;
     }
 
     private String buildUrl(String url, int offset, int max) {
@@ -95,14 +130,15 @@ public class LibraryNoticeApiClient implements NoticeApiClient<CommonNoticeForma
                 .toList();
     }
 
-    private void validateResponse(int requestIndex, LibraryNoticeResponseDto libraryNoticeResponseDto) {
+    private void validateResponse(int offset, LibraryNoticeResponseDto libraryNoticeResponseDto) {
         if (libraryNoticeResponseDto == null) {
-            log.error("도서관 공지 {}번째 요청에 대한 응답의 body가 없습니다.", requestIndex + 1);
+            log.error("도서관 공지 응답의 body가 없습니다. offset={}", offset);
             throw new InternalLogicException(ErrorCode.LIB_CANNOT_PARSE_JSON);
         }
 
-        if (!libraryNoticeResponseDto.isSuccess()) {
-            log.error("도서관 공지 {}번째 요청에 대한 응답이 fail입니다.", requestIndex + 1);
+        if (!libraryNoticeResponseDto.isSuccess() || libraryNoticeResponseDto.getData() == null
+                || libraryNoticeResponseDto.getList() == null) {
+            log.error("도서관 공지 응답이 올바르지 않습니다. offset={}", offset);
             throw new InternalLogicException(ErrorCode.LIB_BAD_RESPONSE);
         }
     }
