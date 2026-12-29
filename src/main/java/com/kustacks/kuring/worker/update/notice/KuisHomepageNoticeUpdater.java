@@ -48,7 +48,7 @@ public class KuisHomepageNoticeUpdater {
         if (featureFlags.isEnabled(KuringFeatures.UPDATE_KUIS_HOMEPAGE_NOTICE.getFeature())) {
             log.info("========== KUIS Hompage 공지 업데이트 시작 ==========");
 
-            updateLibrary(); // library는 Kuis공지가 아니라 별도로 먼저 수행한다
+            updateLibraryAsync(); // library는 Kuis공지가 아니라 별도로 수행한다
 
             for (KuisHomepageNoticeInfo kuisNoticeInfo : kuisNoticeInfoList) {
                 CompletableFuture
@@ -79,6 +79,16 @@ public class KuisHomepageNoticeUpdater {
                         );
             }
         }
+    }
+
+    // 도서관 수집이 실패하거나 응답이 늦더라도 학교 공지의 수집과 알림 발송은 계속 진행되어야 한다
+    private void updateLibraryAsync() {
+        CompletableFuture
+                .runAsync(this::updateLibrary, noticeUpdaterThreadTaskExecutor)
+                .exceptionally(e -> {
+                    log.error("[{}] 공지 업데이트에 실패했습니다", CategoryName.LIBRARY.getName(), e);
+                    return null;
+                });
     }
 
     private void updateLibrary() {
