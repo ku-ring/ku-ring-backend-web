@@ -72,6 +72,8 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     void setUp() {
         executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(2);
+        executor.setWaitForTasksToCompleteOnShutdown(true); // 도서관과 학교 공지 작업이 모두 끝난 뒤 테스트를 종료한다
+        executor.setAwaitTerminationMillis(WAIT_MILLIS);
         executor.initialize();
 
         updater = new KuisHomepageNoticeUpdater(
@@ -140,6 +142,27 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     @Test
     void slowLibraryResponse() {
         // given
+        CountDownLatch libraryResponse = new CountDownLatch(1);
+        when(libraryNoticeApiClient.request(CategoryName.LIBRARY)).thenAnswer(invocation -> {
+            libraryResponse.await();
+            return List.of(noticeDto("library-1"));
+        });
+
+        // when
+        updater.update();
+
+        // then
+        verifyNotificationSent("school-1");
+
+        libraryResponse.countDown();
+        verifyNotificationSent("library-1");
+    }
+
+    @DisplayName("스레드가 부족해도 도서관보다 학교 공지를 먼저 처리한다")
+    @Test
+    void schoolNoticesBeforeLibrary() {
+        // given
+        executor.setCorePoolSize(1);
         CountDownLatch libraryResponse = new CountDownLatch(1);
         when(libraryNoticeApiClient.request(CategoryName.LIBRARY)).thenAnswer(invocation -> {
             libraryResponse.await();

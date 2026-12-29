@@ -51,8 +51,6 @@ public class KuisHomepageNoticeUpdater {
         if (featureFlags.isEnabled(KuringFeatures.UPDATE_KUIS_HOMEPAGE_NOTICE.getFeature())) {
             log.info("========== KUIS Hompage 공지 업데이트 시작 ==========");
 
-            updateLibraryAsync(); // library는 Kuis공지가 아니라 별도로 수행한다
-
             for (KuisHomepageNoticeInfo kuisNoticeInfo : kuisNoticeInfoList) {
                 CompletableFuture
                         .supplyAsync(
@@ -64,6 +62,8 @@ public class KuisHomepageNoticeUpdater {
                                 notificationService::sendNotifications
                         );
             }
+
+            updateLibraryAsync(); // library는 Kuis공지가 아니라 별도로 수행하며, 학교 공지가 밀리지 않도록 마지막에 수행한다
         }
     }
 
