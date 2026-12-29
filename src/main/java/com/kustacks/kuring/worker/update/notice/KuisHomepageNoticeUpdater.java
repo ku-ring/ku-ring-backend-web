@@ -19,6 +19,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -39,6 +41,7 @@ public class KuisHomepageNoticeUpdater {
     private final NoticeCommandPort noticeCommandPort;
     private final NoticeQueryPort noticeQueryPort;
     private final FeatureFlags featureFlags;
+    private final Clock clock;
 
     /*
     학사, 장학, 취창업, 국제, 학생, 산학, 일반, 도서관 공지 갱신
@@ -47,8 +50,6 @@ public class KuisHomepageNoticeUpdater {
     public void update() {
         if (featureFlags.isEnabled(KuringFeatures.UPDATE_KUIS_HOMEPAGE_NOTICE.getFeature())) {
             log.info("========== KUIS Hompage 공지 업데이트 시작 ==========");
-
-            updateLibrary(); // library는 Kuis공지가 아니라 별도로 먼저 수행한다
 
             for (KuisHomepageNoticeInfo kuisNoticeInfo : kuisNoticeInfoList) {
                 CompletableFuture
@@ -61,6 +62,8 @@ public class KuisHomepageNoticeUpdater {
                                 notificationService::sendNotifications
                         );
             }
+
+            updateLibraryAsync(); // library는 Kuis공지가 아니라 별도로 수행하며, 학교 공지가 밀리지 않도록 마지막에 수행한다
         }
     }
 
@@ -81,10 +84,28 @@ public class KuisHomepageNoticeUpdater {
         }
     }
 
+    // 도서관 수집이 실패하거나 응답이 늦더라도 학교 공지의 수집과 알림 발송은 계속 진행되어야 한다
+    private void updateLibraryAsync() {
+        CompletableFuture
+                .runAsync(this::updateLibrary, noticeUpdaterThreadTaskExecutor)
+                .exceptionally(e -> {
+                    log.error("[{}] 공지 업데이트에 실패했습니다", CategoryName.LIBRARY.getName(), e);
+                    return null;
+                });
+    }
+
     private void updateLibrary() {
         List<CommonNoticeFormatDto> scrapResults = updateLibraryNotice(CategoryName.LIBRARY);
         List<Notice> notices = compareLibraryLatestAndUpdateDB(scrapResults, CategoryName.LIBRARY);
-        notificationService.sendNotifications(notices);
+        notificationService.sendNotifications(filterRecentNotices(notices));
+    }
+
+    // 도서관 공지는 늦어도 게시 다음 날 수집되므로, 그보다 오래된 공지는 수집이 중단된 동안 밀린 공지로 보고 알림을 보내지 않는다
+    private List<Notice> filterRecentNotices(List<Notice> notices) {
+        LocalDate yesterday = LocalDate.now(clock).minusDays(1);
+        return notices.stream()
+                .filter(notice -> !LocalDate.parse(notice.getPostedDate()).isBefore(yesterday))
+                .toList();
     }
 
     private List<CommonNoticeFormatDto> updateLibraryNotice(CategoryName categoryName) {
