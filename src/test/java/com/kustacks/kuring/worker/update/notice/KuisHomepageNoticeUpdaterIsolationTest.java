@@ -65,6 +65,7 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     @Mock
     private NoticeQueryPort noticeQueryPort;
 
+    private final CountDownLatch libraryResponse = new CountDownLatch(1);
     private ThreadPoolTaskExecutor executor;
     private KuisHomepageNoticeUpdater updater;
 
@@ -90,6 +91,7 @@ class KuisHomepageNoticeUpdaterIsolationTest {
 
     @AfterEach
     void tearDown() {
+        libraryResponse.countDown(); // 검증이 실패해도 대기 중인 도서관 작업을 끝낸다
         executor.shutdown();
     }
 
@@ -142,7 +144,6 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     @Test
     void slowLibraryResponse() {
         // given
-        CountDownLatch libraryResponse = new CountDownLatch(1);
         when(libraryNoticeApiClient.request(CategoryName.LIBRARY)).thenAnswer(invocation -> {
             libraryResponse.await();
             return List.of(noticeDto("library-1"));
@@ -163,7 +164,6 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     void schoolNoticesBeforeLibrary() {
         // given
         executor.setCorePoolSize(1);
-        CountDownLatch libraryResponse = new CountDownLatch(1);
         when(libraryNoticeApiClient.request(CategoryName.LIBRARY)).thenAnswer(invocation -> {
             libraryResponse.await();
             return List.of(noticeDto("library-1"));
