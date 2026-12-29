@@ -10,6 +10,7 @@ import com.kustacks.kuring.worker.update.notice.dto.response.CommonNoticeFormatD
 import com.kustacks.kuring.worker.update.notice.dto.response.LibraryNoticeDto;
 import com.kustacks.kuring.worker.update.notice.dto.response.LibraryNoticeResponseDto;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -23,14 +24,15 @@ import java.util.List;
 public class LibraryNoticeApiClient implements NoticeApiClient<CommonNoticeFormatDto, CategoryName> {
 
     private static final int MAX_REQUEST_COUNT = 2;
+    private static final int LIBRARY_REQUEST_TIMEOUT = 30000; // 30초
 
     private final DtoConverter dtoConverter;
     private final RestTemplate restTemplate;
     private final LibraryNoticeProperties libraryNoticeProperties;
 
-    public LibraryNoticeApiClient(LibraryNoticeDtoToCommonFormatDtoConverter dtoConverter, RestTemplate restTemplate, LibraryNoticeProperties libraryNoticeProperties) {
+    public LibraryNoticeApiClient(LibraryNoticeDtoToCommonFormatDtoConverter dtoConverter, LibraryNoticeProperties libraryNoticeProperties) {
         this.dtoConverter = dtoConverter;
-        this.restTemplate = restTemplate;
+        this.restTemplate = createRestTemplate();
         this.libraryNoticeProperties = libraryNoticeProperties;
     }
 
@@ -48,6 +50,14 @@ public class LibraryNoticeApiClient implements NoticeApiClient<CommonNoticeForma
     @Override
     public CommonNoticeFormatDto requestSinglePageWithUrl(CategoryName noticeInfo, String url) {
         throw new InternalLogicException(ErrorCode.NOTICE_SCRAPER_CANNOT_PARSE);
+    }
+
+    // 공용 RestTemplate에는 타임아웃이 없어, 도서관이 응답하지 않으면 공지 수집 스레드가 계속 점유되므로 별도로 생성한다
+    private RestTemplate createRestTemplate() {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(LIBRARY_REQUEST_TIMEOUT);
+        requestFactory.setReadTimeout(LIBRARY_REQUEST_TIMEOUT);
+        return new RestTemplate(requestFactory);
     }
 
     private List<LibraryNoticeDto> scrapLibraryNoticeDtos() {
