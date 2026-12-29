@@ -20,20 +20,17 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
-import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class KuisHomepageNoticeUpdater {
-
-    private static final int LIBRARY_OUTAGE_DAYS = 1;
 
     private final ThreadPoolTaskExecutor noticeUpdaterThreadTaskExecutor;
     private final FirebaseNotificationService notificationService;
@@ -45,9 +42,6 @@ public class KuisHomepageNoticeUpdater {
     private final NoticeQueryPort noticeQueryPort;
     private final FeatureFlags featureFlags;
     private final Clock clock;
-
-    // 도서관 수집이 연속으로 실패하기 시작한 시각, 마지막 수집이 성공했다면 null
-    private final AtomicReference<LocalDateTime> libraryFailedSince = new AtomicReference<>();
 
     /*
     학사, 장학, 취창업, 국제, 학생, 산학, 일반, 도서관 공지 갱신
@@ -95,7 +89,6 @@ public class KuisHomepageNoticeUpdater {
         CompletableFuture
                 .runAsync(this::updateLibrary, noticeUpdaterThreadTaskExecutor)
                 .exceptionally(e -> {
-                    libraryFailedSince.compareAndSet(null, LocalDateTime.now(clock));
                     log.error("[{}] 공지 업데이트에 실패했습니다", CategoryName.LIBRARY.getName(), e);
                     return null;
                 });
@@ -104,19 +97,15 @@ public class KuisHomepageNoticeUpdater {
     private void updateLibrary() {
         List<CommonNoticeFormatDto> scrapResults = updateLibraryNotice(CategoryName.LIBRARY);
         List<Notice> notices = compareLibraryLatestAndUpdateDB(scrapResults, CategoryName.LIBRARY);
-
-        // 하루 넘게 실패하다가 복구되면 그동안 밀린 공지가 한꺼번에 수집되므로, 저장만 하고 알림은 보내지 않는다
-        LocalDateTime failedSince = libraryFailedSince.getAndSet(null);
-        if (isLongOutage(failedSince)) {
-            log.warn("[{}] {}부터 중단된 수집이 복구되어 밀린 공지 {}건의 알림을 보내지 않습니다", CategoryName.LIBRARY.getName(), failedSince, notices.size());
-            return;
-        }
-
-        notificationService.sendNotifications(notices);
+        notificationService.sendNotifications(filterRecentNotices(notices));
     }
 
-    private boolean isLongOutage(LocalDateTime failedSince) {
-        return failedSince != null && failedSince.isBefore(LocalDateTime.now(clock).minusDays(LIBRARY_OUTAGE_DAYS));
+    // 도서관 공지는 늦어도 게시 다음 날 수집되므로, 그보다 오래된 공지는 수집이 중단된 동안 밀린 공지로 보고 알림을 보내지 않는다
+    private List<Notice> filterRecentNotices(List<Notice> notices) {
+        LocalDate yesterday = LocalDate.now(clock).minusDays(1);
+        return notices.stream()
+                .filter(notice -> !LocalDate.parse(notice.getPostedDate()).isBefore(yesterday))
+                .toList();
     }
 
     private List<CommonNoticeFormatDto> updateLibraryNotice(CategoryName categoryName) {

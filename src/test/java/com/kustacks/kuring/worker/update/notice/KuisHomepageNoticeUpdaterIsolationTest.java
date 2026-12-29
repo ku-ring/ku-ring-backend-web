@@ -25,19 +25,16 @@ import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.client.HttpClientErrorException;
 
-import java.time.Duration;
+import java.time.Clock;
 import java.time.Instant;
-import java.time.InstantSource;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
-import static org.awaitility.Awaitility.await;
 import static org.mockito.AdditionalAnswers.returnsFirstArg;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,6 +45,7 @@ import static org.mockito.Mockito.when;
 class KuisHomepageNoticeUpdaterIsolationTest {
 
     private static final int WAIT_MILLIS = 3000;
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-28T01:00:00Z"), ZoneId.of("Asia/Seoul"));
 
     @Mock
     private FirebaseNotificationService notificationService;
@@ -67,7 +65,6 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     @Mock
     private NoticeQueryPort noticeQueryPort;
 
-    private volatile Instant now = Instant.parse("2026-12-27T22:00:00Z"); // 한국 시간 월요일 오전 7시
     private ThreadPoolTaskExecutor executor;
     private KuisHomepageNoticeUpdater updater;
 
@@ -77,11 +74,9 @@ class KuisHomepageNoticeUpdaterIsolationTest {
         executor.setCorePoolSize(2);
         executor.initialize();
 
-        InstantSource currentTime = () -> now;
         updater = new KuisHomepageNoticeUpdater(
                 executor, notificationService, libraryNoticeApiClient, scraperTemplate, new NoticeUpdateSupport(),
-                List.of(bachelorNoticeInfo), noticeCommandPort, noticeQueryPort, new FeatureFlags.AlwaysEnabledFeatureFlags(),
-                currentTime.withZone(ZoneId.of("Asia/Seoul"))
+                List.of(bachelorNoticeInfo), noticeCommandPort, noticeQueryPort, new FeatureFlags.AlwaysEnabledFeatureFlags(), CLOCK
         );
 
         when(bachelorNoticeInfo.getCategoryName()).thenReturn(CategoryName.BACHELOR);
@@ -161,53 +156,24 @@ class KuisHomepageNoticeUpdaterIsolationTest {
         verifyNotificationSent("library-1");
     }
 
-    @DisplayName("도서관 수집이 잠시 실패했다가 복구되면 그 사이의 공지도 알림을 보낸다")
+    @DisplayName("밀린 도서관 공지는 저장만 하고, 어제와 오늘 게시된 공지만 알림을 보낸다")
     @Test
-    void recoverFromShortOutage() {
+    void notifyOnlyRecentLibraryNotices() {
         // given
-        when(libraryNoticeApiClient.request(CategoryName.LIBRARY))
-                .thenThrow(new IllegalStateException("요청 실패"))
-                .thenReturn(List.of(noticeDto("library-1")));
+        when(libraryNoticeApiClient.request(CategoryName.LIBRARY)).thenReturn(List.of(
+                noticeDto("library-old", "2026-12-26"),
+                noticeDto("library-yesterday", "2026-12-27"),
+                noticeDto("library-today", "2026-12-28")
+        ));
 
         // when
-        updateAfter(Duration.ZERO);
-        updateAfter(Duration.ofDays(1));
-
-        // then
-        verifyNotificationSent("library-1");
-    }
-
-    @DisplayName("도서관 수집이 하루 넘게 실패했다가 복구되면 밀린 공지는 저장만 하고, 다음 수집부터 알림을 보낸다")
-    @Test
-    void recoverFromLongOutage() {
-        // given
-        when(libraryNoticeApiClient.request(CategoryName.LIBRARY))
-                .thenThrow(new IllegalStateException("요청 실패"))
-                .thenThrow(new IllegalStateException("요청 실패"))
-                .thenReturn(List.of(noticeDto("library-1")))
-                .thenReturn(List.of(noticeDto("library-2")));
-
-        // when
-        updateAfter(Duration.ZERO);
-        updateAfter(Duration.ofDays(1));
-        updateAfter(Duration.ofMinutes(10));
-        updateAfter(Duration.ofMinutes(10));
-
-        // then
-        verify(noticeCommandPort).saveAllCategoryNoticesAndReturn(argThat(notices -> contains(notices, "library-1")));
-        verify(notificationService, never()).sendNotifications(argThat(notices -> contains(notices, "library-1")));
-        verifyNotificationSent("library-2");
-    }
-
-    private void updateAfter(Duration elapsed) {
-        now = now.plus(elapsed);
-        long completedTaskCount = executor.getThreadPoolExecutor().getCompletedTaskCount();
-
         updater.update();
 
-        // 도서관과 학교 공지 작업이 모두 끝날 때까지 기다린다
-        await().atMost(Duration.ofMillis(WAIT_MILLIS))
-                .until(() -> executor.getThreadPoolExecutor().getCompletedTaskCount() == completedTaskCount + 2);
+        // then
+        verify(notificationService, timeout(WAIT_MILLIS)).sendNotifications(argThat(notices ->
+                contains(notices, "library-yesterday") && contains(notices, "library-today") && !contains(notices, "library-old")
+        ));
+        verify(noticeCommandPort).saveAllCategoryNoticesAndReturn(argThat(notices -> contains(notices, "library-old")));
     }
 
     private void verifyNotificationSent(String articleId) {
@@ -219,10 +185,14 @@ class KuisHomepageNoticeUpdaterIsolationTest {
     }
 
     private static CommonNoticeFormatDto noticeDto(String articleId) {
+        return noticeDto(articleId, "2026-12-28");
+    }
+
+    private static CommonNoticeFormatDto noticeDto(String articleId, String postedDate) {
         return CommonNoticeFormatDto.builder()
                 .articleId(articleId)
-                .postedDate("2026-12-28")
-                .updatedDate("2026-12-28")
+                .postedDate(postedDate)
+                .updatedDate(postedDate)
                 .subject("공지 " + articleId)
                 .fullUrl("https://www.konkuk.ac.kr/" + articleId)
                 .important(false)
