@@ -3,6 +3,7 @@ package com.kustacks.kuring.ai.adapter.out.model;
 import com.kustacks.kuring.ai.application.port.out.QueryAiModelPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.context.annotation.Profile;
@@ -20,8 +21,8 @@ public class QueryAiModelAdapter implements QueryAiModelPort {
     @Override
     public Flux<String> call(Prompt prompt) {
         return openAiChatModel.stream(prompt)
-                .filter(chatResponse -> chatResponse.getResult().getOutput().getContent() != null)
-                .flatMap(chatResponse -> Flux.just(chatResponse.getResult().getOutput().getContent()))
+                .mapNotNull(ChatResponse::getResult)
+                .mapNotNull(generation -> generation.getOutput().getText())
                 .doOnError(throwable -> log.error("[RAGQueryAiModelAdapter] {}", throwable.getMessage()));
     }
 }

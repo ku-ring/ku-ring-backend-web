@@ -9,12 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.testcontainers.chromadb.ChromaDBContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
-@Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class IntegrationTestSupport {
 
@@ -25,15 +20,6 @@ public class IntegrationTestSupport {
     public static final String ADMIN_CLIENT_PASSWORD = "client_password";
     public static final String USER_EMAIL = "client@konkuk.ac.kr";
     public static final String USER_PASSWORD = "client123!";
-
-    protected static final ChromaDBContainer chroma;
-
-    static {
-        chroma = new ChromaDBContainer(DockerImageName.parse("chromadb/chroma:1.0.8.dev12"))
-                .waitingFor(Wait.forHttp("/api/v2/heartbeat"))
-                .withExposedPorts(8000);
-        chroma.start();
-    }
 
     @MockBean
     protected FirebaseSubscribeService firebaseSubscribeService;

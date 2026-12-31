@@ -128,6 +128,7 @@ springdoc:
   # openAPI 접근 경로. default 값은 /v3/api-docs 이다.
   api-docs:
     path: /api-docs
+    version: OPENAPI_3_0
 
   # Spring Actuator의 endpoint까지 보여줄 것인지?
   show-actuator: true
